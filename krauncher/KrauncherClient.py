@@ -27,7 +27,7 @@ from .credentials import collect_credentials
 from ._env import setting
 from .data_source import DataSource
 from .exceptions import KrauncherError, ValueTransferError
-from .manifest import MODEL_MANIFEST_KEY, ModelManifest, is_manifest
+from .manifest import DATA_MANIFEST_KEY, MODEL_MANIFEST_KEY, DataManifest, ModelManifest, is_manifest
 from .models import Runner, TaskGroup, TaskHandle, _check_response
 from .serializer import serialize_function
 
@@ -402,6 +402,7 @@ class KrauncherClient:
         stream_stderr: bool | None = None,
         artifacts: bool = False,
         model_manifest: ModelManifest | None = None,
+        data_manifest: DataManifest | None = None,
     ) -> Callable:
         """Decorator that marks a function as a remote GPU task.
 
@@ -449,6 +450,11 @@ class KrauncherClient:
                 (:class:`krauncher.ModelManifest`: weights bytes, config dims,
                 KV cache dtype) for the memory estimate.  Sent to the analyzer
                 only; the task function does not receive it.  Optional.
+            data_manifest: The data the task processes when no call argument
+                carries it (:class:`krauncher.DataManifest`, e.g. role
+                ``"input"`` with ``video_seconds`` / ``video_fps`` of the clip
+                a video task renders).  Sent to the analyzer only, as
+                ``model_manifest``.  Optional.
         """
 
         client = self
@@ -496,6 +502,7 @@ class KrauncherClient:
                     disk_gb=disk_gb, dataset_size=dataset_size,
                     stream_stderr=stream_stderr, artifacts=artifacts,
                     files=files, model_manifest=model_manifest,
+                    data_manifest=data_manifest,
                 )
 
             # Store metadata for introspection and group envelopes
@@ -514,6 +521,7 @@ class KrauncherClient:
                 "provider": provider, "disk_gb": disk_gb,
                 "dataset_size": dataset_size, "stream_stderr": stream_stderr,
                 "artifacts": artifacts, "model_manifest": model_manifest,
+                "data_manifest": data_manifest,
             }
 
             return wrapper
@@ -556,7 +564,8 @@ class KrauncherClient:
                 vram = classify_explicit(opts["vram_gb"]).min_vram_gb
             else:
                 cls = await self._classify(t._krauncher_code, t._krauncher_defaults or {},
-                                           model_manifest=opts.get("model_manifest"))
+                                           model_manifest=opts.get("model_manifest"),
+                                           data_manifest=opts.get("data_manifest"))
                 vram = cls.min_vram_gb
             vram_floor = max(vram_floor, vram)
             for key, bag in pins.items():
@@ -612,6 +621,7 @@ class KrauncherClient:
         artifacts: bool = False,
         files: dict[str, bytes] | None = None,
         model_manifest: ModelManifest | None = None,
+        data_manifest: DataManifest | None = None,
     ) -> TaskHandle:
         """Submission core shared by :meth:`task` and :meth:`run_code`.
 
@@ -631,6 +641,7 @@ class KrauncherClient:
                 dataset_size=dataset_size,
                 classification_cache=classification_cache,
                 model_manifest=model_manifest,
+                data_manifest=data_manifest,
             )
 
         if group is not None:
@@ -683,6 +694,7 @@ class KrauncherClient:
         dataset_size: float | None = None,
         classification_cache: dict | None = None,
         model_manifest: ModelManifest | None = None,
+        data_manifest: DataManifest | None = None,
     ) -> TaskClassification:
         """Analysis phase: classify the code via cas-analyzer.
 
@@ -708,8 +720,11 @@ class KrauncherClient:
                 dataset_mb = dataset_size or await client._resolve_dataset_mb(data)
                 # The model manifest rides with the call arguments to the
                 # analyzer only, under a key no signature can declare.
-                analyzer_args = (dict(merged_kwargs, **{MODEL_MANIFEST_KEY: model_manifest})
-                                 if model_manifest is not None else merged_kwargs)
+                analyzer_args = dict(merged_kwargs)
+                if model_manifest is not None:
+                    analyzer_args[MODEL_MANIFEST_KEY] = model_manifest
+                if data_manifest is not None:
+                    analyzer_args[DATA_MANIFEST_KEY] = data_manifest
                 classification = await client._analyzer.classify(
                     code_string, dataset_mb=dataset_mb, kwargs=analyzer_args,
                 )

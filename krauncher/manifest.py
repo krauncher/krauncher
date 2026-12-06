@@ -47,8 +47,8 @@ from typing import Any
 TAG = "data_manifest"
 VERSION = 1
 FORMATS = ("lines", "csv", "jsonl")
-ROLES = ("train", "val")
-LENGTHS = ("text_chars", "audio_seconds")
+ROLES = ("train", "val", "input")   # input: the data an inference task processes
+LENGTHS = ("text_chars", "audio_seconds", "video_seconds")
 _AUDIO_EXT = (".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a")
 _PATH_EXT = _AUDIO_EXT + (".png", ".jpg", ".jpeg", ".npy", ".pt", ".txt", ".json", ".mp4")
 
@@ -136,11 +136,11 @@ class DataManifest(dict):
         if lengths:
             norm = {}
             for k, v in lengths.items():
-                if k == "sample_rate" and isinstance(v, int) and v > 0:
+                if k in ("sample_rate", "video_fps") and isinstance(v, int) and not isinstance(v, bool) and v > 0:
                     norm[k] = v
                     continue
                 if k not in LENGTHS:
-                    raise ValueError(f"lengths: {k!r} is not one of {LENGTHS} or sample_rate")
+                    raise ValueError(f"lengths: {k!r} is not one of {LENGTHS}, sample_rate or video_fps")
                 stats = v if isinstance(v, dict) else {"max": v}
                 if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
                            for x in stats.values()) or "max" not in stats:
@@ -220,6 +220,10 @@ MODEL_TAG = "model_manifest"
 # The analyzer-request argument the manifest travels under: not a valid
 # identifier for a signature to declare, so it never reaches the task.
 MODEL_MANIFEST_KEY = "__krauncher_model__"
+# The analyzer-request argument a DataManifest stated in the task options
+# (@client.task(data_manifest=...)) travels under: the analyzer only, as the
+# model manifest; the task function does not receive it.
+DATA_MANIFEST_KEY = "__krauncher_data__"
 MODEL_VERSION = 1
 # The config.json keys the analyzer reads, by their transformers names.
 CONFIG_KEYS = (
@@ -228,6 +232,15 @@ CONFIG_KEYS = (
     "layer_types", "sliding_window", "linear_num_key_heads", "linear_num_value_heads",
     "linear_key_head_dim", "linear_value_head_dim", "linear_conv_kernel_dim", "mamba_ssm_dtype",
 )
+# A TTS model with a backbone and a small decoder over the codebooks (CSM, Qwen3-TTS): the
+# codebooks a frame, the small decoder's shape and the codec's frame rate, from the outer
+# config (the analyzer counts the work of a decoder frame from them).
+TTS_CONFIG_KEYS = ("num_codebooks",)
+TTS_SUBCONFIG_KEYS = {
+    "depth_decoder_config": ("hidden_size", "intermediate_size", "num_hidden_layers",
+                             "num_attention_heads", "num_key_value_heads", "head_dim"),
+    "codec_config": ("frame_rate", "sampling_rate"),
+}
 KV_DTYPES = ("fp8", "fp16", "bf16", "fp32")
 _HF_RESOLVE = "https://huggingface.co/{repo}/resolve/{revision}/{file}"
 
@@ -240,6 +253,12 @@ def _config_subset(cfg: dict) -> dict:
     out = {k: inner[k] for k in CONFIG_KEYS if k in inner}
     if "tie_word_embeddings" in cfg:
         out["tie_word_embeddings"] = cfg["tie_word_embeddings"]
+    out.update({k: cfg[k] for k in TTS_CONFIG_KEYS if k in cfg})
+    for sub, keys in TTS_SUBCONFIG_KEYS.items():
+        if isinstance(cfg.get(sub), dict):
+            part = {k: cfg[sub][k] for k in keys if k in cfg[sub]}
+            if part:
+                out[sub] = part
     return out
 
 
@@ -284,7 +303,8 @@ class ModelManifest(dict):
                                           or isinstance(weights_bytes, bool) or weights_bytes < 1):
             raise ValueError(f"weights_bytes must be a positive integer, got {weights_bytes!r}")
         config = dict(config or {})
-        unknown = [k for k in config if k not in CONFIG_KEYS]
+        unknown = [k for k in config
+                   if k not in CONFIG_KEYS and k not in TTS_CONFIG_KEYS and k not in TTS_SUBCONFIG_KEYS]
         if unknown:
             raise ValueError(f"config: {unknown} not among {CONFIG_KEYS}")
         if kv_cache_dtype is not None and kv_cache_dtype not in KV_DTYPES:

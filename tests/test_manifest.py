@@ -130,3 +130,15 @@ def test_stated_lengths():
         DataManifest(entries=1, lengths={"frames": 870})
     with pytest.raises(ValueError):
         DataManifest(entries=1, lengths={"text_chars": 0})
+
+
+def test_input_clip_of_an_inference_task():
+    # The clip a video task renders: role "input", its length and frame rate stated.
+    m = DataManifest(1, role="input", name="demo1 clip", lengths={"video_seconds": 3, "video_fps": 25})
+    assert m["role"] == "input"
+    assert m["lengths"]["video_seconds"] == {"max": 3}
+    assert m["lengths"]["video_fps"] == 25
+    with pytest.raises(ValueError):
+        DataManifest(1, role="input", lengths={"video_fps": 25.0})
+    with pytest.raises(ValueError):
+        DataManifest(1, role="test")

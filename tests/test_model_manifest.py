@@ -51,6 +51,18 @@ def test_from_dir_keeps_the_ffn_width(tmp_path):
     assert ModelManifest.from_dir(tmp_path)["config"]["intermediate_size"] == 14336
 
 
+def test_from_dir_keeps_the_tts_config(tmp_path):
+    # A TTS model with a backbone and a small decoder over the codebooks (CSM, Qwen3-TTS).
+    (tmp_path / "config.json").write_text(json.dumps({
+        "num_hidden_layers": 16, "num_codebooks": 32,
+        "depth_decoder_config": {"hidden_size": 1024, "num_hidden_layers": 4, "vocab_size": 2051},
+        "codec_config": {"frame_rate": 12.5, "sampling_rate": 24000, "upsample_rates": [8, 6]}}))
+    cfg = ModelManifest.from_dir(tmp_path)["config"]
+    assert cfg["num_codebooks"] == 32
+    assert cfg["depth_decoder_config"] == {"hidden_size": 1024, "num_hidden_layers": 4}
+    assert cfg["codec_config"] == {"frame_rate": 12.5, "sampling_rate": 24000}
+
+
 def test_from_dir_sums_shard_headers_without_index(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps({"num_hidden_layers": 2}))
     _safetensors(tmp_path / "layers-0.safetensors", {"a": ("BF16", 100), "b": ("F8_E4M3", 50)})

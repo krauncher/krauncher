@@ -114,6 +114,7 @@ All keyword-only.
 | `stream_stderr`| `bool`       | `None`  | Per-task override of client `stream_stderr`.                            |
 | `artifacts`    | `bool`       | `False` | Return the files the task wrote beside itself → `result.artifacts`.     |
 | `model_manifest`| `ModelManifest` | `None` | Facts of the checkpoint the task loads, for the memory estimate; sent to the analyzer only (see below). |
+| `data_manifest`| `DataManifest` | `None` | The data the task processes when no call argument carries it (e.g. `role="input"`: the clip a video task renders); sent to the analyzer only (see below). |
 
 **GPU selection:** prefer leaving `vram_gb=None` (auto-classify). Use
 `gpu_name`/`gpu_arch`/`vram_gb` only to constrain.
@@ -246,7 +247,7 @@ handle = await train_tts(train_list=train, batch_size=18, epochs=2)
 - Loop cut-offs (`max_steps`, a cap on batches per epoch) are not part of the
   set; the analyzer applies them to the step count either way.
 - One `role="train"` manifest per call; `role="val"` is accepted and not used for
-  the training set. The manifest must be referenced by the task's code, or a
+  the training set; `role="input"` is the data of an inference task (below). The manifest must be referenced by the task's code, or a
   counted one is ignored (a stated one applies regardless).
 - The task function receives a plain dict (`train_list["name"]`,
   `train_list["entries"]`). The file itself is not carried: send it with
@@ -259,6 +260,21 @@ handle = await train_tts(train_list=train, batch_size=18, epochs=2)
   `DataManifest(entries=625, lengths={"text_chars": 187, "audio_seconds": 10.1})`
   — a number is the max, or pass `{"max": ..., "p99": ..., "mean": ...}`;
   `sample_rate` (int) is accepted beside them.
+- **The data an inference task processes** — `role="input"`: a clip a video
+  task renders, the audio a lip-sync task follows. Stated with its lengths,
+  `lengths={"video_seconds": 3, "video_fps": 25}` (`video_fps` an int beside
+  them, like `sample_rate`). When no call argument carries it, pass it in the
+  task options, `@client.task(data_manifest=m)`: sent to the analyzer only,
+  like `model_manifest` — the task function does not receive it.
+
+```python
+clip = DataManifest(1, role="input", name="demo1 clip",
+                    lengths={"video_seconds": 3, "video_fps": 25})
+
+@client.task(vram_gb=40, data_manifest=clip)
+def lipsync():
+    ...
+```
 
 ### Checkpoint facts — `ModelManifest`
 

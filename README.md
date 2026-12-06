@@ -211,7 +211,8 @@ For larger or registered datasets, use the **data bridge** (`data_urls=` /
   decorated tasks; `POST /api/estimate` returns per-GPU predicted time and cost.
 - **Tell the analyzer what the code does not show.** A `DataManifest` passed as
   a call argument carries the size of the training set and the lengths of its
-  samples, counted locally from a file list (`DataManifest.from_file(...)`);
+  samples, counted locally from a file list (`DataManifest.from_file(...)`), or
+  the clip an inference task processes (`role="input"`, `data_manifest=`);
   `model_manifest=ModelManifest.from_hf(repo)` carries the checkpoint's weight
   size, dimensions and KV cache dtype for the VRAM estimate. See
   [AGENTS.md](AGENTS.md).
