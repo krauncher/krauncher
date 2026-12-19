@@ -69,3 +69,12 @@ def test_decorator_options_carry_labels_for_groups():
     client = KrauncherClient(api_key="cas_test", broker_url="http://broker:8000")
     fn = _decorated(client, labels={"run": "g"})
     assert fn._krauncher_options["labels"] == {"run": "g"}
+
+
+def test_keep_warm_reaches_the_broker_only_when_set():
+    (body,) = _submit_bodies(lambda c: _decorated(c, keep_warm_sec=300)(x=1))
+    assert body["keep_warm_sec"] == 300
+    (body,) = _submit_bodies(lambda c: _decorated(c)(x=1))
+    assert "keep_warm_sec" not in body
+    (body,) = _submit_bodies(lambda c: c.run_code("y = 1", keep_warm_sec=120))
+    assert body["keep_warm_sec"] == 120

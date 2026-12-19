@@ -404,6 +404,7 @@ class KrauncherClient:
         model_manifest: ModelManifest | None = None,
         data_manifest: DataManifest | None = None,
         labels: dict[str, Any] | None = None,
+        keep_warm_sec: int = 0,
     ) -> Callable:
         """Decorator that marks a function as a remote GPU task.
 
@@ -463,6 +464,10 @@ class KrauncherClient:
                 receive them.  Keys ``[a-z0-9_.-]``, at most 64 characters;
                 at most 32 keys, string values up to 256 characters.  Keys
                 starting with ``krauncher.`` are reserved for the platform.
+            keep_warm_sec: Keep the host warm this many seconds after this
+                task (0-1800), so a following task starts without a cold
+                start; applies to this task only.  0 (default) = the hold set
+                in your profile.  The hold is not charged.
         """
 
         client = self
@@ -511,6 +516,7 @@ class KrauncherClient:
                     stream_stderr=stream_stderr, artifacts=artifacts,
                     files=files, model_manifest=model_manifest,
                     data_manifest=data_manifest, labels=labels,
+                    keep_warm_sec=keep_warm_sec,
                 )
 
             # Store metadata for introspection and group envelopes
@@ -530,6 +536,7 @@ class KrauncherClient:
                 "dataset_size": dataset_size, "stream_stderr": stream_stderr,
                 "artifacts": artifacts, "model_manifest": model_manifest,
                 "data_manifest": data_manifest, "labels": labels,
+                "keep_warm_sec": keep_warm_sec,
             }
 
             return wrapper
@@ -631,6 +638,7 @@ class KrauncherClient:
         model_manifest: ModelManifest | None = None,
         data_manifest: DataManifest | None = None,
         labels: dict[str, Any] | None = None,
+        keep_warm_sec: int = 0,
     ) -> TaskHandle:
         """Submission core shared by :meth:`task` and :meth:`run_code`.
 
@@ -691,7 +699,7 @@ class KrauncherClient:
             group_id=group_id, provider=provider,
             disk_gb=disk_gb, stream_stderr=stream_stderr,
             artifacts=artifacts, files=files, submit_start=_submit_start,
-            labels=labels,
+            labels=labels, keep_warm_sec=keep_warm_sec,
         )
 
     async def _classify(
@@ -836,6 +844,7 @@ class KrauncherClient:
         files: dict[str, bytes] | None = None,
         submit_start: float | None = None,
         labels: dict[str, Any] | None = None,
+        keep_warm_sec: int = 0,
     ) -> TaskHandle:
         """Execution phase: build the payload and POST /tasks.
 
@@ -897,6 +906,9 @@ class KrauncherClient:
         # Metadata for the broker, in clear text; validated there.
         if labels:
             body["labels"] = dict(labels)
+        # Warm hold after this task only; 0 leaves the profile's hold.
+        if keep_warm_sec:
+            body["keep_warm_sec"] = int(keep_warm_sec)
 
         # Neither the declaration nor the files are sent here — they are data
         # plane and ride encrypted to the worker with the code (see
