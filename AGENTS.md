@@ -115,9 +115,32 @@ All keyword-only.
 | `artifacts`    | `bool`       | `False` | Return the files the task wrote beside itself → `result.artifacts`.     |
 | `model_manifest`| `ModelManifest` | `None` | Facts of the checkpoint the task loads, for the memory estimate; sent to the analyzer only (see below). |
 | `data_manifest`| `DataManifest` | `None` | The data the task processes when no call argument carries it (e.g. `role="input"`: the clip a video task renders); sent to the analyzer only (see below). |
+| `labels`       | `dict[str, str \| int \| float \| bool]` | `None` | Free-form metadata of the task for the platform (see below). Not passed to the task function. |
+| `keep_warm_sec`| `int`        | `0`     | Keep the host warm this many seconds after **this** task (0–1800), so the next task starts without a cold start. `0` = the hold set in your profile. Not charged. |
 
 **GPU selection:** prefer leaving `vram_gb=None` (auto-classify). Use
 `gpu_name`/`gpu_arch`/`vram_gb` only to constrain.
+
+**`labels`** travel to the broker in **clear text** — they are not part of the
+end-to-end encrypted payload, so never put secrets in them. Keys `[a-z0-9_.-]`,
+1–64 characters; at most 32 keys; scalar values, strings up to 256 characters;
+4 KB in all. Keys starting with `krauncher.` are reserved for the platform
+(`422` from an ordinary account). A malformed set is refused with `422`.
+
+**`keep_warm_sec`** holds the worker's host after this task only: a later task
+of the same run (or the same `group_id`) then lands on the warm host. Use it
+when the client itself works between two tasks, e.g.:
+
+```python
+@client.task(group_id=GROUP, keep_warm_sec=300)   # the host waits 5 min after this one
+def transcribe(...): ...
+
+lines = (await transcribe()).output                 # then client-side work (an LLM call, ...)
+translated = translate(lines)
+await synthesize(lines=translated)                  # same group → the warm host
+```
+
+Both work with `run_code(...)` and inside `client.group(...)` too.
 
 ---
 

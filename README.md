@@ -199,6 +199,12 @@ For larger or registered datasets, use the **data bridge** (`data_urls=` /
   shared-requirements envelope (VRAM floor, GPU pins, disk) from the tasks and
   keeps them on one warm worker; submit with `await group.submit(task, ...)`.
   See [tutorial/52](tutorial/52_group_envelope.py).
+- **Wait for the client between tasks.** `keep_warm_sec=300` on a task keeps
+  its host warm for 5 minutes after that task only — for client-side work
+  (an LLM call, a check) before the next task, which then starts without a cold
+  start. The hold is not charged. See [AGENTS.md](AGENTS.md).
+- **Labels.** `labels={"run": "sweep-3"}` attaches free-form metadata to a task
+  for the platform; it travels in clear text, outside the encrypted payload.
 - **Files in, files out.** Pass `files={"input.csv": b"..."}` when calling the
   task and set `artifacts=True` to get back what it wrote beside itself
   (`result.artifacts`, `result.download("received")`). Both directions ride the
