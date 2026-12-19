@@ -403,6 +403,7 @@ class KrauncherClient:
         artifacts: bool = False,
         model_manifest: ModelManifest | None = None,
         data_manifest: DataManifest | None = None,
+        labels: dict[str, Any] | None = None,
     ) -> Callable:
         """Decorator that marks a function as a remote GPU task.
 
@@ -455,6 +456,13 @@ class KrauncherClient:
                 ``"input"`` with ``video_seconds`` / ``video_fps`` of the clip
                 a video task renders).  Sent to the analyzer only, as
                 ``model_manifest``.  Optional.
+            labels: Free-form metadata of the task for the platform, ``{key:
+                str | int | float | bool}`` (e.g. ``{"run": "sweep-3"}``).
+                Sent to the broker in clear text — not end-to-end encrypted,
+                so never put secrets here; the task function does not
+                receive them.  Keys ``[a-z0-9_.-]``, at most 64 characters;
+                at most 32 keys, string values up to 256 characters.  Keys
+                starting with ``krauncher.`` are reserved for the platform.
         """
 
         client = self
@@ -502,7 +510,7 @@ class KrauncherClient:
                     disk_gb=disk_gb, dataset_size=dataset_size,
                     stream_stderr=stream_stderr, artifacts=artifacts,
                     files=files, model_manifest=model_manifest,
-                    data_manifest=data_manifest,
+                    data_manifest=data_manifest, labels=labels,
                 )
 
             # Store metadata for introspection and group envelopes
@@ -521,7 +529,7 @@ class KrauncherClient:
                 "provider": provider, "disk_gb": disk_gb,
                 "dataset_size": dataset_size, "stream_stderr": stream_stderr,
                 "artifacts": artifacts, "model_manifest": model_manifest,
-                "data_manifest": data_manifest,
+                "data_manifest": data_manifest, "labels": labels,
             }
 
             return wrapper
@@ -622,6 +630,7 @@ class KrauncherClient:
         files: dict[str, bytes] | None = None,
         model_manifest: ModelManifest | None = None,
         data_manifest: DataManifest | None = None,
+        labels: dict[str, Any] | None = None,
     ) -> TaskHandle:
         """Submission core shared by :meth:`task` and :meth:`run_code`.
 
@@ -682,6 +691,7 @@ class KrauncherClient:
             group_id=group_id, provider=provider,
             disk_gb=disk_gb, stream_stderr=stream_stderr,
             artifacts=artifacts, files=files, submit_start=_submit_start,
+            labels=labels,
         )
 
     async def _classify(
@@ -825,6 +835,7 @@ class KrauncherClient:
         artifacts: bool = False,
         files: dict[str, bytes] | None = None,
         submit_start: float | None = None,
+        labels: dict[str, Any] | None = None,
     ) -> TaskHandle:
         """Execution phase: build the payload and POST /tasks.
 
@@ -883,6 +894,9 @@ class KrauncherClient:
             body["data"] = data
         if output is not None:
             body["output"] = output
+        # Metadata for the broker, in clear text; validated there.
+        if labels:
+            body["labels"] = dict(labels)
 
         # Neither the declaration nor the files are sent here — they are data
         # plane and ride encrypted to the worker with the code (see
