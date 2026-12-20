@@ -897,6 +897,15 @@ class KrauncherClient:
             },
         }
 
+        # The volume the data bridge downloads: the broker prices it at the
+        # host's traffic rate when it ranks hosts. The code itself does not
+        # show it (it reads the mounted /data).
+        if data_urls:
+            from .hf import download_size_mb
+            size_mb = await download_size_mb(data_urls)
+            if size_mb:
+                body["data_bridge"]["download_size_mb"] = round(size_mb, 1)
+
         if group_id is not None:
             body["group_id"] = group_id
         if data is not None:
