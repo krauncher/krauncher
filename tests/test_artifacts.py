@@ -174,3 +174,12 @@ def test_inconsistent_frame_is_rejected_not_silently_truncated():
 
     with pytest.raises(ValueTransferError, match="inconsistent"):
         _unframe_result(bad)
+
+
+def test_upload_report_survives_framed_result():
+    blob = json.dumps({
+        "output": None,
+        "upload": {"url": "s3://bkt/out/", "files": 1, "bytes": 5, "sec": 0.1},
+        "artifacts": [{"name": "a", "size": 1}],
+    }).encode() + b"\n" + b"x"
+    assert _unframe_result(blob)["upload"]["files"] == 1

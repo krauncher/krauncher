@@ -146,6 +146,12 @@ class TaskResult:
     queue_wait_sec: float = 0.0
     download_sec: float = 0.0
     pip_install_sec: float = 0.0
+    # Output upload to the task's output data source (output=): where it went,
+    # how many files and bytes, and how long it took. None / 0 without one.
+    upload_url: str | None = None
+    upload_files: int = 0
+    upload_bytes: int = 0
+    upload_sec: float = 0.0
     # Files the task wrote in its working directory, {relative name: bytes}.
     # None = the task declared none, or the worker did not act on the
     # declaration; {} = handled, the task wrote no files.
@@ -216,6 +222,7 @@ class TaskResult:
             queue_wait_sec=data.get("queue_wait_sec") or 0.0,
             download_sec=data.get("download_sec") or 0.0,
             pip_install_sec=data.get("pip_install_sec") or 0.0,
+            upload_sec=sys_info.get("upload_sec") or 0.0,
         )
 
 
@@ -602,6 +609,7 @@ def _unframe_result(plaintext: bytes) -> dict[str, Any]:
         "artifacts": files,
         "stderr": header.get("stderr"),
         "traceback": header.get("traceback"),
+        "upload": header.get("upload"),
     }
 
 
@@ -1351,12 +1359,17 @@ class TaskHandle:
 
         if envelope is not None:
             import dataclasses
+            upload = envelope.get("upload") or {}
             self._result = dataclasses.replace(
                 self._result,
                 output=envelope.get("output"),
                 artifacts=envelope.get("artifacts"),
                 stderr=envelope.get("stderr") or self._result.stderr,
                 traceback=envelope.get("traceback") or self._result.traceback,
+                upload_url=upload.get("url") or self._result.upload_url,
+                upload_files=upload.get("files") or self._result.upload_files,
+                upload_bytes=upload.get("bytes") or self._result.upload_bytes,
+                upload_sec=upload.get("sec") or self._result.upload_sec,
             )
         elif self._result.status == "completed" and self._result.output is None:
             raise TaskError(

@@ -73,3 +73,16 @@ async def test_no_relay_coords_without_output_raises():
     # No relay coords and no key derivable → fetch impossible → TaskError.
     with pytest.raises(TaskError, match="not delivered"):
         await h._merge_relay_result(DATA)
+
+
+@pytest.mark.asyncio
+async def test_envelope_upload_report_fills_result():
+    h = _handle()
+    h._result = _completed(None)
+    report = {"url": "s3://bkt/out/", "files": 3, "bytes": 1234, "sec": 1.5}
+    with patch("krauncher.models._fetch_relay_result_sync",
+               return_value={"output": None, "upload": report}):
+        await h._merge_relay_result(DATA)
+    r = h._result
+    assert (r.upload_url, r.upload_files, r.upload_bytes, r.upload_sec) == (
+        "s3://bkt/out/", 3, 1234, 1.5)
