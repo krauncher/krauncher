@@ -824,8 +824,10 @@ class TaskHandle:
         terminal status (Ctrl-C, timeout, exception).
 
         ``reason`` tells the broker who willed the cancel: ``user`` (the
-        caller gave up) or ``infra_retry`` (we are cancelling a task that
-        never started, to submit it again). An ``infra_retry`` cancel is
+        caller gave up), ``wait_timeout`` (wait() ran out of time) or
+        ``infra_retry`` (we are cancelling a task that never started, to
+        submit it again). After either of the last two the caller's next
+        tasks avoid the worker this one was on. An ``infra_retry`` cancel is
         settled as an infrastructure fault — no dispatch fee.
 
         Synchronous on purpose: it must complete even while the event loop is
@@ -896,11 +898,11 @@ class TaskHandle:
             result = await self._wait_impl(timeout=timeout, on_log=on_log)
             _inflight.unregister(self)
             return result
-        except (asyncio.CancelledError, KeyboardInterrupt, Exception):
+        except (asyncio.CancelledError, KeyboardInterrupt, Exception) as exc:
             # Exited without a terminal result → the caller abandoned the task.
             # Tell the broker so the prepaid hold is freed instead of leaking.
             if self._result is None:
-                self._cancel_remote()
+                self._cancel_remote("wait_timeout" if isinstance(exc, TaskTimeout) else "user")
             raise
 
     async def _wait_impl(

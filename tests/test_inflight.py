@@ -2,12 +2,15 @@
 
 """Tests for the in-flight task registry (krauncher._inflight)."""
 
+import asyncio
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from krauncher import _inflight
+from krauncher.exceptions import TaskTimeout
+from krauncher.models import TaskHandle
 
 
 @pytest.fixture(autouse=True)
@@ -104,3 +107,18 @@ def test_taskhandle_cancel_remote_unregisters():
     handle._cancel_remote()  # DELETE fails (invalid host) — best-effort
 
     assert not _inflight._inflight
+
+
+@pytest.mark.parametrize("exc,reason", [
+    (TaskTimeout("t1", 1.0), "wait_timeout"),
+    (KeyboardInterrupt(), "user"),
+    (RuntimeError("x"), "user"),
+])
+def test_an_abandoned_wait_tells_the_broker_why(exc, reason):
+    """Only wait()'s own deadline is a wait_timeout — Ctrl-C is not."""
+    handle = TaskHandle(task_id="t1", client=MagicMock())
+    handle._wait_impl = AsyncMock(side_effect=exc)
+    handle._cancel_remote = MagicMock()
+    with pytest.raises(type(exc)):
+        asyncio.run(handle.wait())
+    handle._cancel_remote.assert_called_once_with(reason)
