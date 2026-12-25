@@ -93,7 +93,7 @@ class RelayServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def FetchResult(self, request, context):
-        """FetchResult retrieves and deletes the stored result for a task
+        """FetchResult retrieves the stored result for a task; it is deleted 2 min later
         (client bearer-token auth, scoped to the task_id).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)

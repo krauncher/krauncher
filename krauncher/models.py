@@ -355,6 +355,14 @@ def _make_relay_channel(target: str, use_tls: bool, ca_pem: str | None = None):
     options: list = [
         ("grpc.max_receive_message_length", 24 * 1024 * 1024),
         ("grpc.max_send_message_length", 24 * 1024 * 1024),
+        # Without these a connection that broke silently (NAT, a dead route)
+        # is never noticed and the stream waits forever. The relay accepts
+        # pings from every 10 s.
+        ("grpc.keepalive_time_ms", 20000),
+        ("grpc.keepalive_timeout_ms", 10000),
+        # Without it gRPC waits 60 s for a ping's answer whatever the line above says.
+        ("grpc.http2.ping_timeout_ms", 10000),
+        ("grpc.http2.max_pings_without_data", 0),
     ]
     if use_tls:
         ca_bytes = ca_pem.encode() if ca_pem else None
@@ -372,6 +380,16 @@ def _make_relay_channel(target: str, use_tls: bool, ca_pem: str | None = None):
         creds = grpc.ssl_channel_credentials(root_certificates=ca_bytes)
         return grpc.secure_channel(target, creds, options=options)
     return grpc.insecure_channel(target, options=options)
+
+
+# One upload of the task payload (up to 24 MB); a failed one is made again on the
+# worker's next key_exchange.
+_PAYLOAD_UPLOAD_TIMEOUT = 60.0
+
+# How long the result fetch keeps trying while the relay cannot be reached, and
+# the longest pause between its attempts.
+_FETCH_RETRY_SEC = 90.0
+_FETCH_MAX_PAUSE = 10.0
 
 
 def _relay_stream_sync(
@@ -414,7 +432,9 @@ def _relay_stream_sync(
     )
 
     metadata = [("authorization", f"bearer {token}")]
-    shared_key: bytes | None = None
+    # A stream opened again after a break may no longer hold the key_exchange.
+    shared_key: bytes | None = (key_holder or {}).get("key")
+    sent_to: str | None = None  # worker key the payload was uploaded for
 
     try:
         with _make_relay_channel(target, use_tls, ca_pem) as channel:
@@ -450,11 +470,14 @@ def _relay_stream_sync(
                 # --- E2E: key_exchange handling ---
                 if (
                     ek_priv is not None
-                    and shared_key is None
                     and msg["type"] == "event"
                     and isinstance(msg["data"], dict)
                     and msg["data"].get("name") == "key_exchange"
                 ):
+                    # Repeated by the worker until it has the payload, and sent
+                    # with a new key when the task moves to another worker.
+                    if msg["data"].get("pub") == sent_to:
+                        continue
                     logger.debug("[relay] key_exchange received task_id=%s", task_id[:8])
                     try:
                         import base64
@@ -478,6 +501,8 @@ def _relay_stream_sync(
                                     strict,
                                 )
                                 if strict:
+                                    if sent_to is not None:
+                                        continue  # keep the verified key
                                     raise E2EIdentityMismatch(task_id)
 
                         wk_pub_bytes = base64.urlsafe_b64decode(wk_pub_b64 + "==")
@@ -516,7 +541,9 @@ def _relay_stream_sync(
                                 data=json.dumps({"enc": enc_payload}).encode(),
                             ),
                             metadata=metadata,
+                            timeout=_PAYLOAD_UPLOAD_TIMEOUT,
                         )
+                        sent_to = wk_pub_b64
                         logger.debug("[relay] payload uploaded ok task_id=%s", task_id[:8])
                     except E2EIdentityMismatch:
                         # Strict-mode security failure — surface to caller.
@@ -624,8 +651,9 @@ def _fetch_relay_result_sync(
     """Fetch and decrypt the task's result envelope from the relay mailbox.
 
     Returns the ``{"output": ...}`` envelope, or None when the mailbox has
-    nothing stored (NotFound) or the fetch/decrypt failed. Blocking — run in
-    the relay thread pool.
+    nothing stored (NotFound) or the fetch/decrypt failed. A relay that cannot
+    be reached is retried for _FETCH_RETRY_SEC. Blocking — run in the relay
+    thread pool.
     """
     try:
         import grpc
@@ -635,23 +663,36 @@ def _fetch_relay_result_sync(
         logger.debug("[relay] result fetch import error: %s", exc)
         return None
 
-    try:
-        with _make_relay_channel(target, use_tls, ca_pem) as channel:
-            stub = relay_pb2_grpc.RelayStub(channel)
-            resp = stub.FetchResult(
-                relay_pb2.FetchResultRequest(task_id=task_id),
-                metadata=[("authorization", f"bearer {token}")],
-                timeout=30.0,
-            )
-    except grpc.RpcError as exc:
-        if exc.code() == grpc.StatusCode.NOT_FOUND:
-            logger.debug("[relay] no stored result task_id=%s", task_id[:8])
-        else:
+    transient = (
+        grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED,
+        grpc.StatusCode.CANCELLED, grpc.StatusCode.INTERNAL,
+        grpc.StatusCode.UNKNOWN,
+    )
+    deadline = time.monotonic() + _FETCH_RETRY_SEC
+    pause = 1.0
+    while True:
+        try:
+            with _make_relay_channel(target, use_tls, ca_pem) as channel:
+                stub = relay_pb2_grpc.RelayStub(channel)
+                resp = stub.FetchResult(
+                    relay_pb2.FetchResultRequest(task_id=task_id),
+                    metadata=[("authorization", f"bearer {token}")],
+                    timeout=30.0,
+                )
+            break
+        except grpc.RpcError as exc:
+            if exc.code() == grpc.StatusCode.NOT_FOUND:
+                logger.debug("[relay] no stored result task_id=%s", task_id[:8])
+                return None
+            if exc.code() not in transient or time.monotonic() + pause > deadline:
+                logger.warning("[relay] result fetch failed task_id=%s: %s", task_id[:8], exc)
+                return None
+            logger.debug("[relay] result fetch retry task_id=%s: %s", task_id[:8], exc)
+            time.sleep(pause)
+            pause = min(pause * 2, _FETCH_MAX_PAUSE)
+        except Exception as exc:
             logger.warning("[relay] result fetch failed task_id=%s: %s", task_id[:8], exc)
-        return None
-    except Exception as exc:
-        logger.warning("[relay] result fetch failed task_id=%s: %s", task_id[:8], exc)
-        return None
+            return None
 
     try:
         envelope = json.loads(resp.data)
@@ -803,6 +844,8 @@ class TaskHandle:
 
     def _reset_for_retry(self) -> None:
         """Clear per-attempt state so the new task_id reports its phases afresh."""
+        self._e2e_key_holder = {}  # the new attempt has its own worker key
+        self._relay_cancel_info = None
         self._last_status = ""
         self._reached_executing = False
         self._phase_waiting_logged = False
