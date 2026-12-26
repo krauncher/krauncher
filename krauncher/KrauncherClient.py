@@ -143,6 +143,7 @@ class KrauncherClient:
     gpu_name           KRAUNCHER_GPU_NAME     ""
     gpu_arch           KRAUNCHER_GPU_ARCH     ""
     (task vram_gb)     KRAUNCHER_VRAM_GB      "" (overrides @task(vram_gb=...))
+    (task ram_gb)      KRAUNCHER_RAM_GB       "" (overrides @task(ram_gb=...))
     estimate_only      KRAUNCHER_ESTIMATE_ONLY      false
     max_task_retries   KRAUNCHER_MAX_TASK_RETRIES   3
     max_task_chain_sec KRAUNCHER_MAX_TASK_CHAIN_SEC 0 (= 2x the task's timeout)
@@ -405,6 +406,7 @@ class KrauncherClient:
         data_manifest: DataManifest | None = None,
         labels: dict[str, Any] | None = None,
         keep_warm_sec: int = 0,
+        ram_gb: int | None = None,
     ) -> Callable:
         """Decorator that marks a function as a remote GPU task.
 
@@ -418,6 +420,9 @@ class KrauncherClient:
         Args:
             vram_gb: Minimum GPU VRAM in GB.  ``None`` = auto-classify via
                 cas-analyzer (or safety net if unavailable).
+            ram_gb: Minimum system RAM (not VRAM) of a newly rented host, in GB,
+                taken as is.  Only hosts whose RAM is known compete.
+                ``None`` = no requirement.  KRAUNCHER_RAM_GB (env) overrides it.
             gpu_arch: Required GPU architecture (e.g. ``"Ada"``).  ``None`` = use
                 client default (from constructor or KRAUNCHER_GPU_ARCH env var).
                 Empty string = no filter.
@@ -516,7 +521,7 @@ class KrauncherClient:
                     stream_stderr=stream_stderr, artifacts=artifacts,
                     files=files, model_manifest=model_manifest,
                     data_manifest=data_manifest, labels=labels,
-                    keep_warm_sec=keep_warm_sec,
+                    keep_warm_sec=keep_warm_sec, ram_gb=ram_gb,
                 )
 
             # Store metadata for introspection and group envelopes
@@ -536,7 +541,7 @@ class KrauncherClient:
                 "dataset_size": dataset_size, "stream_stderr": stream_stderr,
                 "artifacts": artifacts, "model_manifest": model_manifest,
                 "data_manifest": data_manifest, "labels": labels,
-                "keep_warm_sec": keep_warm_sec,
+                "keep_warm_sec": keep_warm_sec, "ram_gb": ram_gb,
             }
 
             return wrapper
@@ -552,6 +557,7 @@ class KrauncherClient:
 
         - VRAM floor = max over members (explicit ``vram_gb`` pins get the
           usual 10% headroom, unpinned members are classified);
+        - RAM floor = max over the members' ``ram_gb``;
         - ``gpu_name`` / ``gpu_arch`` / ``provider`` — shared; conflicting
           explicit pins raise immediately;
         - disk envelope = max member ``disk_gb`` + total size of all members'
@@ -566,6 +572,7 @@ class KrauncherClient:
         if not tasks:
             raise KrauncherError("client.group() needs at least one @client.task function")
         vram_floor = 0
+        ram_floor = 0
         pins: dict[str, set] = {"gpu_name": set(), "gpu_arch": set(), "provider": set()}
         data_names: set[str] = set()
         disk_gb = 0
@@ -583,6 +590,7 @@ class KrauncherClient:
                                            data_manifest=opts.get("data_manifest"))
                 vram = cls.min_vram_gb
             vram_floor = max(vram_floor, vram)
+            ram_floor = max(ram_floor, opts.get("ram_gb") or 0)
             for key, bag in pins.items():
                 if opts.get(key):
                     bag.add(opts[key])
@@ -603,6 +611,7 @@ class KrauncherClient:
             group_id=name or f"kr-{_uuid.uuid4().hex[:8]}",
             client=self,
             vram_floor=vram_floor,
+            ram_floor=ram_floor,
             gpu_name=next(iter(pins["gpu_name"]), None),
             gpu_arch=next(iter(pins["gpu_arch"]), None),
             provider=next(iter(pins["provider"]), None),
@@ -639,6 +648,7 @@ class KrauncherClient:
         data_manifest: DataManifest | None = None,
         labels: dict[str, Any] | None = None,
         keep_warm_sec: int = 0,
+        ram_gb: int | None = None,
     ) -> TaskHandle:
         """Submission core shared by :meth:`task` and :meth:`run_code`.
 
@@ -661,7 +671,13 @@ class KrauncherClient:
                 data_manifest=data_manifest,
             )
 
+        # Env override for the declared RAM, as for vram_gb in _classify().
+        _ram_env = setting("RAM_GB")
+        if _ram_env:
+            ram_gb = int(_ram_env)
+
         if group is not None:
+            ram_gb = max(ram_gb or 0, group.ram_floor)
             # Group envelope: the shared worker was sized for the whole group
             # — raise this task to the group's floor, inherit unset pins.
             if group.vram_floor and classification.min_vram_gb < group.vram_floor:
@@ -699,7 +715,7 @@ class KrauncherClient:
             group_id=group_id, provider=provider,
             disk_gb=disk_gb, stream_stderr=stream_stderr,
             artifacts=artifacts, files=files, submit_start=_submit_start,
-            labels=labels, keep_warm_sec=keep_warm_sec,
+            labels=labels, keep_warm_sec=keep_warm_sec, ram_gb=ram_gb,
         )
 
     async def _classify(
@@ -845,6 +861,7 @@ class KrauncherClient:
         submit_start: float | None = None,
         labels: dict[str, Any] | None = None,
         keep_warm_sec: int = 0,
+        ram_gb: int | None = None,
     ) -> TaskHandle:
         """Execution phase: build the payload and POST /tasks.
 
@@ -863,6 +880,8 @@ class KrauncherClient:
         }
         if provider is not None:
             requirements["provider_name"] = provider
+        if ram_gb:
+            requirements["min_ram_gb"] = ram_gb
 
         # E2E encryption (mandatory): generate an ephemeral keypair and withhold
         # the plaintext code+args from the broker — they are uploaded encrypted

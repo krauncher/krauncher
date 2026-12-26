@@ -69,7 +69,7 @@ class TaskGroup:
     """Shared-requirements envelope for tasks co-located on one worker.
 
     Built by :meth:`KrauncherClient.group` from the member tasks: the VRAM
-    floor is the max over members, gpu/provider pins must not conflict, and
+    and RAM floors are the max over members, gpu/provider pins must not conflict, and
     the disk envelope covers every member's data — so the worker the first
     task provisions (Tier-1 group affinity pins without re-checking
     requirements) satisfies the whole group.
@@ -81,6 +81,7 @@ class TaskGroup:
     group_id: str
     client: Any
     vram_floor: int = 0
+    ram_floor: int = 0
     gpu_name: str | None = None
     gpu_arch: str | None = None
     provider: str | None = None
