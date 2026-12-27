@@ -213,6 +213,7 @@ class KrauncherClient:
         # Default GPU requirements from client config
         self.default_gpu_name = gpu_name or setting("GPU_NAME")
         self.default_gpu_arch = gpu_arch or setting("GPU_ARCH")
+        self._group_workers: dict[str, str] = {}  # group_id -> worker of its last task
 
         # Estimate-only mode: run analyzer, return classification, skip broker submission.
         if estimate_only is not None:
@@ -1001,6 +1002,7 @@ class KrauncherClient:
             stream_stderr=effective_stream_stderr,
             artifacts=artifacts,
             files=files,
+            group_id=group_id,
         )
         _inflight.register(handle)
         return handle

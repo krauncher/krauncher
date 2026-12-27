@@ -212,3 +212,35 @@ def test_group_arch_lists_intersect(a, b, shared):
     client._classify = AsyncMock(return_value=_cls(8))
     asyncio.run(grp.submit(one, x=1))
     assert client._execute.call_args.kwargs["gpu_arch"] == shared
+
+
+def test_a_groups_move_to_another_host_is_logged_once(monkeypatch):
+    from krauncher.models import TaskHandle
+
+    lines = []
+    monkeypatch.setattr("krauncher.models.logger", MagicMock(info=lambda msg, *a: lines.append(msg % a)))
+    client = _client()
+
+    def run(task_id, worker_id, group_id="g1"):
+        handle = TaskHandle(task_id=task_id, client=client, group_id=group_id)
+        polls = iter([{"status": "queued", "worker_id": None}]
+                     + [{"status": "executing", "worker_id": worker_id,
+                         "host_info": {"gpu_model": "RTX 4090", "vram_gb": 24}}] * 2
+                     + [{"task_id": task_id, "status": "completed", "worker_id": worker_id, "result": {
+                         "system_info": {"exit_code": 0}, "billing_metrics": {},
+                         "execution_result": {"output": 1, "stdout": "", "stderr": "", "traceback": None}}}])
+
+        async def poll(session):
+            return next(polls)
+
+        handle._poll = poll
+        lines.clear()
+        asyncio.run(handle.wait(timeout=30))
+        return [x for x in lines if "moved to another host" in x]
+
+    assert run("t1", "w-1") == []
+    assert run("t2", "w-1") == []
+    moved = run("t3", "w-2")
+    assert len(moved) == 1 and "g1" in moved[0] and "w-2, RTX 4090, 24GB (was w-1)" in moved[0]
+    assert run("t4", "w-2") == []
+    assert run("t5", "w-3", group_id=None) == []

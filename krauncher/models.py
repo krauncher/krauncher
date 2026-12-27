@@ -796,8 +796,11 @@ class TaskHandle:
         artifacts: bool = False,
         files: dict[str, bytes] | None = None,
         credentials: dict[str, dict[str, str]] | None = None,
+        group_id: str | None = None,
     ) -> None:
         self.task_id = task_id
+        self._group_id = group_id
+        self._worker_id: str = ""  # the worker this task was last seen on
         self._artifacts = artifacts
         self._files = files
         self._client = client
@@ -842,6 +845,21 @@ class TaskHandle:
 
     def __repr__(self) -> str:
         return f"TaskHandle(task_id={self.task_id!r})"
+
+    def _note_group_worker(self, worker_id: str, hw: str) -> None:
+        """Log when this task's group is no longer on the worker its previous
+        task got. Compared once per worker of a task, so tasks of the group
+        still running on the old one do not repeat it."""
+        if not self._group_id or not worker_id or worker_id == self._worker_id:
+            return
+        self._worker_id = worker_id
+        previous = self._client._group_workers.get(self._group_id)
+        self._client._group_workers[self._group_id] = worker_id
+        if previous and previous != worker_id:
+            logger.info(
+                "Group %s moved to another host: %s%s (was %s); its data and packages are not carried over",
+                self._group_id, worker_id, f", {hw}" if hw else "", previous,
+            )
 
     def _reset_for_retry(self) -> None:
         """Clear per-attempt state so the new task_id reports its phases afresh."""
@@ -1121,6 +1139,7 @@ class TaskHandle:
                     provider = hi.get("provider_name", "")
                     parts = [p for p in [gpu, f"{vram}GB" if vram else "", f"({provider})" if provider else ""] if p]
                     hw = ", ".join(parts)
+                    self._note_group_worker(data.get("worker_id") or "", hw)
 
                     if not self._phase_waiting_logged:
                         logger.info("Waiting for worker...")
