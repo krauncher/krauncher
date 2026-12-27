@@ -128,6 +128,11 @@ def _kwargs_cache_key(merged_kwargs: dict[str, Any]) -> tuple:
     ))
 
 
+def _arch_names(gpu_arch: str) -> set[str]:
+    """The names of a gpu_arch pin: one architecture or a comma-separated list."""
+    return {a.strip().lower() for a in gpu_arch.split(",")} - {""}
+
+
 class KrauncherClient:
     """Client for submitting tasks to the CaS broker.
 
@@ -423,7 +428,9 @@ class KrauncherClient:
             ram_gb: Minimum system RAM (not VRAM) of a newly rented host, in GB,
                 taken as is.  Only hosts whose RAM is known compete.
                 ``None`` = no requirement.  KRAUNCHER_RAM_GB (env) overrides it.
-            gpu_arch: Required GPU architecture (e.g. ``"Ada"``).  ``None`` = use
+            gpu_arch: Required GPU architecture (e.g. ``"Ada"``), or a
+                comma-separated list any of which will do (``"Ada,Blackwell"``,
+                also in the env var; needs a broker that knows lists).  ``None`` = use
                 client default (from constructor or KRAUNCHER_GPU_ARCH env var).
                 Empty string = no filter.
             gpu_name: Required GPU model (case-insensitive substring, e.g. ``"H100"``,
@@ -559,7 +566,8 @@ class KrauncherClient:
           usual 10% headroom, unpinned members are classified);
         - RAM floor = max over the members' ``ram_gb``;
         - ``gpu_name`` / ``gpu_arch`` / ``provider`` — shared; conflicting
-          explicit pins raise immediately;
+          explicit pins raise immediately (``gpu_arch`` lists: the architectures
+          all members accept, none in common is a conflict);
         - disk envelope = max member ``disk_gb`` + total size of all members'
           data sources, so the group's data fits the host.
 
@@ -598,6 +606,10 @@ class KrauncherClient:
                 if opts.get(key):
                     data_names.add(opts[key])
             disk_gb = max(disk_gb, opts.get("disk_gb") or 0)
+        if len(pins["gpu_arch"]) > 1:
+            common = set.intersection(*map(_arch_names, pins["gpu_arch"]))
+            if common:
+                pins["gpu_arch"] = {",".join(sorted(common))}
         for key, bag in pins.items():
             if len(bag) > 1:
                 raise KrauncherError(
@@ -690,7 +702,8 @@ class KrauncherClient:
                 group_id = group.group_id
             if gpu_name is None and group.gpu_name:
                 gpu_name = group.gpu_name
-            if gpu_arch is None and group.gpu_arch:
+            # a member's wider list narrows to the group's: the first task rents for all
+            if group.gpu_arch and (gpu_arch is None or _arch_names(group.gpu_arch) <= _arch_names(gpu_arch)):
                 gpu_arch = group.gpu_arch
             if provider is None and group.provider:
                 provider = group.provider

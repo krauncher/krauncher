@@ -185,3 +185,30 @@ def test_group_submit_rejects_plain_function():
     grp = TaskGroup(group_id="kr-test", client=client)
     with pytest.raises(KrauncherError, match="task-decorated"):
         asyncio.run(grp.submit(lambda: 1))
+
+
+@pytest.mark.parametrize("a, b, shared", [
+    ("Ada,Blackwell", "blackwell, Hopper", "blackwell"), ("Ada,Blackwell", "Blackwell,Ada", "ada,blackwell"),
+    ("Ada,Blackwell", None, "Ada,Blackwell"), ("Ada,Blackwell", "Ampere", None)])
+def test_group_arch_lists_intersect(a, b, shared):
+    client = _client()
+    client._resolve_sizes = AsyncMock(return_value=None)
+    client._execute = AsyncMock()
+
+    @client.task(vram_gb=6, gpu_arch=a)
+    def one(x):
+        return x
+
+    @client.task(vram_gb=6, gpu_arch=b)
+    def two(x):
+        return x
+
+    if shared is None:
+        with pytest.raises(KrauncherError, match="gpu_arch"):
+            asyncio.run(client.group(one, two))
+        return
+    grp = asyncio.run(client.group(one, two))
+    assert grp.gpu_arch == shared
+    client._classify = AsyncMock(return_value=_cls(8))
+    asyncio.run(grp.submit(one, x=1))
+    assert client._execute.call_args.kwargs["gpu_arch"] == shared
