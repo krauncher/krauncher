@@ -101,7 +101,7 @@ All keyword-only.
 | `gpu_name`     | `str`        | `None`  | Required GPU model, case-insensitive substring (`"H100"`, `"L4"`). `""` = no filter; `None` = client default. |
 | `gpu_arch`     | `str`        | `None`  | Required GPU architecture (`"Ada"`). `""` = no filter; `None` = client default. |
 | `pip`          | `list[str]`  | `None`  | Pip packages installed in the sandbox before execution.                 |
-| `timeout`      | `int`        | `600`   | Remote execution timeout (seconds). Worker kills the task past this → `RemoteTimeout`. |
+| `timeout`      | `int`        | `600`   | Remote execution timeout (seconds), at most `604800` (7 days). Worker kills the task past this → `RemoteTimeout`. |
 | `priority`     | `int`        | `1`     | 0 = highest, 10 = lowest.                                                |
 | `data_urls`    | `list[str]`  | `None`  | URLs (incl. `hf://...`, `s3://...`) downloaded into `/data`.             |
 | `data`         | `str`        | `None`  | Registered data source name; broker resolves URLs + creds → `/data`.    |
@@ -417,7 +417,7 @@ before the cell runs; logs stream live.
 | `--pip PKGS` | pip packages installed in the sandbox before execution |
 | `--vram N` | minimum GPU VRAM in GB (default: auto-classified from the code) |
 | `--gpu-name S` | pin a GPU model (case-insensitive substring, e.g. `A4000`) |
-| `--timeout N` | execution timeout in seconds (default 600) |
+| `--timeout N` | execution timeout in seconds (default 600, at most 604800) |
 | `--dataset-size MB` | declared input size for the quote (e.g. private S3 objects) |
 | `--async [NAME]` | non-blocking: inject a task handle as `NAME` (default `kr_task`) |
 | `--estimate` | classify and print the quote only — do not run |

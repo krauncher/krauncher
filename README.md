@@ -44,6 +44,9 @@ The decorated function becomes **async**: calling it submits the task and
 returns a `TaskHandle`; awaiting the handle (or `await handle.wait(...)`)
 returns a `TaskResult`.
 
+`timeout` limits the execution time in seconds: 600 by default, at most 604800
+(7 days).
+
 > **Using an LLM / coding agent?** Read **[AGENTS.md](AGENTS.md)** — a single
 > accurate reference of the API, parameters, result fields, errors and
 > constraints. Runnable examples live in **[tutorial/](tutorial/)**.
