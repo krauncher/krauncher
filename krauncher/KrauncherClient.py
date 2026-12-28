@@ -413,6 +413,7 @@ class KrauncherClient:
         labels: dict[str, Any] | None = None,
         keep_warm_sec: int = 0,
         ram_gb: int | None = None,
+        new_host: bool = False,
     ) -> Callable:
         """Decorator that marks a function as a remote GPU task.
 
@@ -429,6 +430,10 @@ class KrauncherClient:
             ram_gb: Minimum system RAM (not VRAM) of a newly rented host, in GB,
                 taken as is.  Only hosts whose RAM is known compete.
                 ``None`` = no requirement.  KRAUNCHER_RAM_GB (env) overrides it.
+            new_host: Always rent a new cloud host for every call of this task,
+                even when a suitable one is running idle; each call pays for the
+                host's start and its downloads.  In a group the other tasks stay
+                on the group's host.  Needs a broker that knows the flag.
             gpu_arch: Required GPU architecture (e.g. ``"Ada"``), or a
                 comma-separated list any of which will do (``"Ada,Blackwell"``,
                 also in the env var; needs a broker that knows lists).  ``None`` = use
@@ -530,6 +535,7 @@ class KrauncherClient:
                     files=files, model_manifest=model_manifest,
                     data_manifest=data_manifest, labels=labels,
                     keep_warm_sec=keep_warm_sec, ram_gb=ram_gb,
+                    new_host=new_host,
                 )
 
             # Store metadata for introspection and group envelopes
@@ -550,6 +556,7 @@ class KrauncherClient:
                 "artifacts": artifacts, "model_manifest": model_manifest,
                 "data_manifest": data_manifest, "labels": labels,
                 "keep_warm_sec": keep_warm_sec, "ram_gb": ram_gb,
+                "new_host": new_host,
             }
 
             return wrapper
@@ -662,6 +669,7 @@ class KrauncherClient:
         labels: dict[str, Any] | None = None,
         keep_warm_sec: int = 0,
         ram_gb: int | None = None,
+        new_host: bool = False,
     ) -> TaskHandle:
         """Submission core shared by :meth:`task` and :meth:`run_code`.
 
@@ -730,6 +738,7 @@ class KrauncherClient:
             disk_gb=disk_gb, stream_stderr=stream_stderr,
             artifacts=artifacts, files=files, submit_start=_submit_start,
             labels=labels, keep_warm_sec=keep_warm_sec, ram_gb=ram_gb,
+            new_host=new_host,
         )
 
     async def _classify(
@@ -876,6 +885,7 @@ class KrauncherClient:
         labels: dict[str, Any] | None = None,
         keep_warm_sec: int = 0,
         ram_gb: int | None = None,
+        new_host: bool = False,
     ) -> TaskHandle:
         """Execution phase: build the payload and POST /tasks.
 
@@ -896,6 +906,8 @@ class KrauncherClient:
             requirements["provider_name"] = provider
         if ram_gb:
             requirements["min_ram_gb"] = ram_gb
+        if new_host:
+            requirements["new_host"] = True
 
         # E2E encryption (mandatory): generate an ephemeral keypair and withhold
         # the plaintext code+args from the broker — they are uploaded encrypted
@@ -1002,7 +1014,8 @@ class KrauncherClient:
             stream_stderr=effective_stream_stderr,
             artifacts=artifacts,
             files=files,
-            group_id=group_id,
+            # a task sent to a host of its own does not move its group
+            group_id=None if new_host else group_id,
         )
         _inflight.register(handle)
         return handle
